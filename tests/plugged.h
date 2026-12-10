@@ -27,13 +27,17 @@ static enum rnt_status find(const rnt_handle *under, const char *name,
 
   *found = NULL;
   if (status == RNT_STATUS_OK) {
-    if (reply.items[0].type == RNT_ITEM_NOTHING)
+    if (reply.count != 1 || !reply.items)
+      status = RNT_STATUS_INVALID;
+    else if (reply.items[0].type == RNT_ITEM_NOTHING)
       status = RNT_STATUS_NOT_FOUND;
-    else {
+    else if (reply.items[0].type == RNT_ITEM_HANDLE && reply.items[0].as.handle) {
+      /* The find result must outlive the reply. */
       *found = rnt_retain(reply.items[0].as.handle);
       if (!*found)
         status = RNT_STATUS_NO_MEMORY;
-    }
+    } else
+      status = RNT_STATUS_INVALID;
   }
   rnt_reply_free(&reply);
   return status;
@@ -48,47 +52,75 @@ static int subsystem(rnt_evaluate_body evaluate) {
   enum rnt_status status = find(root, "y", &found);
   if (status == RNT_STATUS_OK)
     status = rnt_serve();
+  else
+    rnt_stop();
   rnt_release(found);
   rnt_release(root);
   return status != RNT_STATUS_OK || RESULT;
 }
 
+static enum rnt_status receive(rnt_link *link, rnt_message *message) {
+  if (!rnt_kernel_ready(link, 10000)) {
+    fprintf(stderr, "timed out waiting for a subsystem message\n");
+    rnt_kernel_close(link);
+    exit(EXIT_FAILURE);
+  }
+  return rnt_kernel_receive(link, message);
+}
+
 static rnt_message next(rnt_link *link, enum rnt_message_kind kind) {
   rnt_message message = {0};
-  bool ready = rnt_kernel_ready(link, 10000);
-  CHECK(ready);
-  if (!ready)
-    exit(EXIT_FAILURE);
-  enum rnt_status status = rnt_kernel_receive(link, &message);
+  enum rnt_status status = receive(link, &message);
   if (status != RNT_STATUS_OK || message.kind != kind) {
-    fprintf(stderr, "expected message kind %d, got %d (status %d)\n", kind,
-            message.kind, status);
+    fprintf(stderr, "expected message kind %d, got %d (status %d)\n",
+            (int)kind, (int)message.kind, (int)status);
     rnt_kernel_message_free(&message);
+    rnt_kernel_close(link);
     exit(EXIT_FAILURE);
   }
   return message;
 }
 
-/* The message's item, if it is there and of the type, or one of no
-   type. */
+static void expect_disconnect(rnt_link *link) {
+  rnt_message message = {0};
+  enum rnt_status status = receive(link, &message);
+  if (status != RNT_STATUS_DISCONNECTED || message.memory) {
+    fprintf(stderr, "expected disconnection, got status %d and message kind %d\n",
+            (int)status, (int)message.kind);
+    rnt_kernel_message_free(&message);
+    rnt_kernel_close(link);
+    exit(EXIT_FAILURE);
+  }
+}
+
+static const rnt_item *item_at(const rnt_item *items, size_t count, size_t i,
+                              enum rnt_item_type type) {
+  return items && i < count && items[i].type == type ? &items[i] : NULL;
+}
+
 static const rnt_item *item(const rnt_message *message, size_t i,
                             enum rnt_item_type type) {
-  static const rnt_item none = {0};
-  bool there = i < message->count && message->items[i].type == type;
-  CHECK(there);
-  return there ? &message->items[i] : &none;
+  return item_at(message->items, message->count, i, type);
 }
 
 static bool says(const rnt_message *message, size_t i, const char *text) {
-  const char *string = item(message, i, RNT_ITEM_STRING)->as.string;
-  return string && strcmp(string, text) == 0;
+  const rnt_item *string = item(message, i, RNT_ITEM_STRING);
+  return string && string->as.string && strcmp(string->as.string, text) == 0;
+}
+
+static bool has_handle_id(const rnt_message *message, size_t i, uint64_t id) {
+  const rnt_item *handle = item(message, i, RNT_ITEM_HANDLE_ID);
+  return handle && handle->as.handle_id == id;
 }
 
 static void sent(rnt_link *link, const rnt_message *message) {
   enum rnt_status status = rnt_kernel_send(link, message);
-  CHECK(status == RNT_STATUS_OK);
-  if (status != RNT_STATUS_OK)
+  if (status != RNT_STATUS_OK) {
+    fprintf(stderr, "could not send message kind %d (status %d)\n",
+            (int)message->kind, (int)status);
+    rnt_kernel_close(link);
     exit(EXIT_FAILURE);
+  }
 }
 
 static void ask_evaluate(rnt_link *link, uint64_t id, uint64_t session,
@@ -128,9 +160,14 @@ static rnt_link *plugged_leaving(uint64_t *find) {
   message = next(link, RNT_MESSAGE_REPLY);
   CHECK(message.id == 1);
   const rnt_item *languages = item(&message, 0, RNT_ITEM_LIST);
-  CHECK(languages->as.list.count == 1);
-  if (languages->as.list.count == 1)
-    CHECK(strcmp(languages->as.list.items[0].as.string, "lang") == 0);
+  CHECK(languages && languages->as.list.count == 1);
+  if (languages && languages->as.list.count == 1) {
+    const rnt_item *language =
+        item_at(languages->as.list.items, languages->as.list.count, 0,
+                RNT_ITEM_STRING);
+    CHECK(language && language->as.string &&
+          strcmp(language->as.string, "lang") == 0);
+  }
   rnt_kernel_message_free(&message);
   sent(link, &(rnt_message){.kind = RNT_MESSAGE_WELCOME, .id = hello,
                              .session = 1, .handle = 100});

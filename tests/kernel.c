@@ -35,7 +35,10 @@ static void hello(void) {
   rnt_wire_string(&frame, "test");
   CHECK(decoded(&frame, start, &message) == RNT_STATUS_OK);
   CHECK(message.kind == RNT_MESSAGE_HELLO && message.id == 7);
-  CHECK(message.count == 1 && strcmp(message.items[0].as.string, "test") == 0);
+  CHECK(message.count == 1 && message.items &&
+        message.items[0].type == RNT_ITEM_STRING &&
+        message.items[0].as.string &&
+        strcmp(message.items[0].as.string, "test") == 0);
   rnt_kernel_message_free(&message);
   CHECK(message.memory == NULL);
   rnt_kernel_message_free(&message);
@@ -83,9 +86,17 @@ static void drop_bye_and_error(void) {
                  &(rnt_field){"why", {RNT_VALUE_INTEGER, {.integer = 1}}});
   CHECK(decoded(&frame, start, &message) == RNT_STATUS_OK);
   CHECK(message.kind == RNT_MESSAGE_ERROR && message.id == 5);
-  CHECK(message.count == 3 &&
+  CHECK(message.count == 3 && message.items &&
+        message.items[0].type == RNT_ITEM_STRING &&
+        message.items[0].as.string &&
         strcmp(message.items[0].as.string, "refused") == 0);
-  CHECK(strcmp(message.items[2].as.list.items[0].as.field.name, "why") == 0);
+  if (message.count == 3 && message.items) {
+    const rnt_item *fields = &message.items[2];
+    CHECK(fields->type == RNT_ITEM_LIST && fields->as.list.count == 1 &&
+          fields->as.list.items && fields->as.list.items[0].type == RNT_ITEM_FIELD &&
+          fields->as.list.items[0].as.field.name &&
+          strcmp(fields->as.list.items[0].as.field.name, "why") == 0);
+  }
   rnt_kernel_message_free(&message);
   rnt_buffer_free(&frame);
 }
@@ -100,8 +111,16 @@ static void offers_and_entries(void) {
   rnt_wire_string(&frame, "a");
   rnt_wire_string(&frame, "b");
   CHECK(decoded(&frame, start, &message) == RNT_STATUS_OK);
-  CHECK(message.count == 1 && message.items[0].as.list.count == 2);
-  CHECK(strcmp(message.items[0].as.list.items[1].as.string, "b") == 0);
+  bool has_offers = message.count == 1 && message.items &&
+                    message.items[0].type == RNT_ITEM_LIST &&
+                    message.items[0].as.list.count == 2 &&
+                    message.items[0].as.list.items;
+  CHECK(has_offers);
+  if (has_offers) {
+    const rnt_item *second = &message.items[0].as.list.items[1];
+    CHECK(second->type == RNT_ITEM_STRING && second->as.string &&
+          strcmp(second->as.string, "b") == 0);
+  }
   rnt_kernel_message_free(&message);
   rnt_buffer_free(&frame);
 
@@ -109,7 +128,8 @@ static void offers_and_entries(void) {
   rnt_wire_u64(&frame, 2);
   rnt_wire_number(&frame, 9);
   CHECK(decoded(&frame, start, &message) == RNT_STATUS_OK);
-  CHECK(message.count == 1 && message.items[0].type == RNT_ITEM_HANDLE_ID &&
+  CHECK(message.count == 1 && message.items &&
+        message.items[0].type == RNT_ITEM_HANDLE_ID &&
         message.items[0].as.handle_id == 9);
   rnt_kernel_message_free(&message);
   rnt_buffer_free(&frame);
@@ -134,13 +154,21 @@ static void relation_round_trip(void) {
   rnt_wire_u64(&frame, 4);
   rnt_wire_item(&frame, &relation);
   CHECK(decoded(&frame, start, &message) == RNT_STATUS_OK);
-  CHECK(message.count == 1 && message.items[0].type == RNT_ITEM_RELATION);
-  if (message.count == 1 && message.items[0].type == RNT_ITEM_RELATION) {
+  bool is_relation = message.count == 1 && message.items &&
+                     message.items[0].type == RNT_ITEM_RELATION;
+  CHECK(is_relation);
+  if (is_relation) {
     const rnt_relation *read = &message.items[0].as.relation;
-    CHECK(read->degree == 2 && read->cardinality == 1);
-    CHECK(strcmp(read->heading[1].domain, "integer") == 0);
-    CHECK(strcmp(read->tuples[0].type, "person") == 0);
-    CHECK(read->tuples[0].fields[1].value.as.integer == -3);
+    CHECK(read->degree == 2 && read->heading && read->heading[1].domain &&
+          strcmp(read->heading[1].domain, "integer") == 0);
+    CHECK(read->cardinality == 1 && read->tuples);
+    if (read->cardinality == 1 && read->tuples) {
+      const rnt_tuple *person = &read->tuples[0];
+      CHECK(person->type && strcmp(person->type, "person") == 0);
+      CHECK(person->degree == 2 && person->fields &&
+            person->fields[1].value.type == RNT_VALUE_INTEGER &&
+            person->fields[1].value.as.integer == -3);
+    }
   }
   rnt_kernel_message_free(&message);
   rnt_buffer_free(&frame);

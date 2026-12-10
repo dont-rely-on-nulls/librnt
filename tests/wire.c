@@ -149,7 +149,7 @@ static void malformed_items_fail_the_buffer(void) {
   rnt_buffer_free(&buffer);
 }
 
-/* Every item kind written and read back as itself. */
+/* Round trips a multigroup, field, tuple list, and nothing. */
 static void items_read_back(void) {
   rnt_field field = {"n", {RNT_VALUE_INTEGER, {.integer = 4}}};
   rnt_tuple tuple = {"r", &field, 1};
@@ -168,12 +168,28 @@ static void items_read_back(void) {
     rnt_wire_item(&buffer, &written[i]);
   reader = reading(&buffer);
   count = rnt_read_items(&reader, &arena, &read);
-  CHECK(count == 4 && rnt_read_done(&reader));
-  if (count == 4) {
-    CHECK(rnt_items_fit(FORMS(FORM_OBJECT, FORM_FIELD, FORM_TUPLES,
-                              FORM_OPTIONAL_HANDLE), read, count));
-    CHECK(read[0].as.multigroup.tuples[0].fields[0].value.as.integer == 4);
-    CHECK(strcmp(read[2].as.list.items[0].as.tuple.type, "r") == 0);
+  CHECK(count == 4 && read && rnt_read_done(&reader));
+  if (count == 4 && read) {
+    CHECK(read[1].type == RNT_ITEM_FIELD);
+    CHECK(read[3].type == RNT_ITEM_NOTHING);
+    bool has_group = read[0].type == RNT_ITEM_MULTIGROUP &&
+                     read[0].as.multigroup.cardinality == 1 &&
+                     read[0].as.multigroup.tuples;
+    CHECK(has_group);
+    if (has_group) {
+      const rnt_tuple *member = read[0].as.multigroup.tuples;
+      CHECK(member->degree == 1 && member->fields &&
+            member->fields[0].value.type == RNT_VALUE_INTEGER &&
+            member->fields[0].value.as.integer == 4);
+    }
+    bool has_list = read[2].type == RNT_ITEM_LIST &&
+                    read[2].as.list.count == 1 && read[2].as.list.items;
+    CHECK(has_list);
+    if (has_list) {
+      const rnt_item *element = read[2].as.list.items;
+      CHECK(element->type == RNT_ITEM_TUPLE && element->as.tuple.type &&
+            strcmp(element->as.tuple.type, "r") == 0);
+    }
   }
   rnt_arena_free(&arena);
   rnt_buffer_free(&buffer);

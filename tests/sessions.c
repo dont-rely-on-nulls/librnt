@@ -72,15 +72,19 @@ static void keep(rnt_link *link, uint64_t id, uint64_t session,
   rnt_kernel_message_free(&message);
   message = next(link, RNT_MESSAGE_REPLY);
   CHECK(message.id == id);
-  CHECK(item(&message, 0, RNT_ITEM_HANDLE_ID)->as.handle_id == within);
+  CHECK(has_handle_id(&message, 0, within));
   rnt_kernel_message_free(&message);
 }
 
-static int64_t field(const rnt_tuple *tuple, const char *name) {
-  for (size_t i = 0; i < tuple->degree; i++)
-    if (strcmp(tuple->fields[i].name, name) == 0)
-      return tuple->fields[i].value.as.integer;
-  return 0;
+static bool has_status(const rnt_tuple *tuple, const char *name,
+                       enum rnt_status status) {
+  for (size_t i = 0; tuple->fields && i < tuple->degree; i++) {
+    const rnt_field *field = &tuple->fields[i];
+    if (field->name && strcmp(field->name, name) == 0)
+      return field->value.type == RNT_VALUE_INTEGER &&
+             field->value.as.integer == status;
+  }
+  return false;
 }
 
 /* Session 2 is closed while 3 lives on. The subsystem's handle of 2
@@ -105,13 +109,16 @@ static void sessions_are_scoped(void) {
   rnt_kernel_message_free(&message);
   message = next(link, RNT_MESSAGE_REPLY);
   CHECK(message.id == 4);
-  rnt_multigroup results = item(&message, 0, RNT_ITEM_MULTIGROUP)->as.multigroup;
-  CHECK(results.cardinality == 1);
-  if (results.cardinality == 1) {
-    const rnt_tuple *statuses = results.tuples;
-    CHECK(field(statuses, "closed") == RNT_STATUS_DISCONNECTED);
-    CHECK(field(statuses, "open") == RNT_STATUS_OK);
-    CHECK(field(statuses, "mixed") == RNT_STATUS_INVALID);
+  const rnt_item *result = item(&message, 0, RNT_ITEM_MULTIGROUP);
+  const rnt_tuple *statuses =
+      result && result->as.multigroup.cardinality == 1
+          ? result->as.multigroup.tuples
+          : NULL;
+  CHECK(statuses != NULL);
+  if (statuses) {
+    CHECK(has_status(statuses, "closed", RNT_STATUS_DISCONNECTED));
+    CHECK(has_status(statuses, "open", RNT_STATUS_OK));
+    CHECK(has_status(statuses, "mixed", RNT_STATUS_INVALID));
   }
   rnt_kernel_message_free(&message);
   unplugged(link);
@@ -132,7 +139,7 @@ static void closed_while_evaluating(void) {
   rnt_kernel_message_free(&message);
   message = next(link, RNT_MESSAGE_REPLY);
   CHECK(message.id == 2);
-  CHECK(item(&message, 0, RNT_ITEM_HANDLE_ID)->as.handle_id == 200);
+  CHECK(has_handle_id(&message, 0, 200));
   rnt_kernel_message_free(&message);
   unplugged(link);
 }
@@ -141,15 +148,13 @@ static void closed_while_evaluating(void) {
    reap it and start it again. */
 static void crash_and_restart(void) {
   rnt_link *link = plugged();
-  rnt_message message;
   int code = 0;
   bool signaled = false;
 
   if (!link)
     return;
   ask_evaluate(link, 2, 2, "crash", 200);
-  CHECK(rnt_kernel_receive(link, &message) == RNT_STATUS_DISCONNECTED);
-  CHECK(message.memory == NULL);
+  expect_disconnect(link);
   CHECK(rnt_kernel_exited(link, true, &code, &signaled));
   CHECK(signaled || code != 0);
   rnt_kernel_close(link);
@@ -176,7 +181,7 @@ static void crossed_calls(void) {
   rnt_kernel_message_free(&message);
   message = next(link, RNT_MESSAGE_REPLY);
   CHECK(message.id == 2);
-  CHECK(item(&message, 0, RNT_ITEM_HANDLE_ID)->as.handle_id == 200);
+  CHECK(has_handle_id(&message, 0, 200));
   rnt_kernel_message_free(&message);
   unplugged(link);
 }
