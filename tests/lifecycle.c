@@ -41,17 +41,19 @@ static void start_without_kernel(void) {
 
 /* Once unplugged, everything is disconnected or harmless. */
 static void calls_without_kernel(void) {
-  rnt_handle *found = (rnt_handle *)&found;
+  const rnt_item name = {RNT_ITEM_STRING, {.string = "a"}};
+  rnt_reply reply = {0};
 
   CHECK(rnt_serve() == RNT_STATUS_DISCONNECTED);
   CHECK(rnt_poll() == RNT_STATUS_DISCONNECTED);
   rnt_stop();
   rnt_release(NULL);
-  CHECK(rnt_execute_protocol(NULL, RNT_PROTOCOL_DIRECTORY, RNT_DIRECTORY_FIND,
-                             "a", &found) == RNT_STATUS_INVALID);
-  CHECK(found == NULL);
-  CHECK(rnt_execute_protocol(NULL, 99, 1, NULL, NULL) ==
-        RNT_STATUS_UNSUPPORTED);
+  CHECK(rnt_execute_protocol(NULL, RNT_PROTOCOL_DIRECTORY, RNT_METHOD_FIND,
+                             &name, 1, &reply) == RNT_STATUS_INVALID);
+  CHECK(reply.items == NULL && reply.count == 0 && reply.storage == NULL);
+  CHECK(rnt_execute_protocol(NULL, 99, RNT_METHOD_LIST, NULL, 0, NULL) ==
+         RNT_STATUS_UNSUPPORTED);
+  rnt_reply_free(&reply);
   CHECK(rnt_answer_with(NULL, NULL) == RNT_STATUS_INVALID);
 }
 

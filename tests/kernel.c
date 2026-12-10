@@ -15,13 +15,13 @@ static enum rnt_status decoded(rnt_buffer *frame, size_t start,
                            frame->length - start - 4, message);
 }
 
-static size_t request(rnt_buffer *frame, int protocol, int operation) {
+static size_t request(rnt_buffer *frame, int protocol, int method) {
   size_t start = rnt_wire_frame(frame, 'Q');
   rnt_wire_u64(frame, 9);
   rnt_wire_u64(frame, 2);
   rnt_wire_u64(frame, 3);
   rnt_wire_u8(frame, (uint8_t)protocol);
-  rnt_wire_u8(frame, (uint8_t)operation);
+  rnt_wire_u8(frame, (uint8_t)method);
   return start;
 }
 
@@ -109,8 +109,8 @@ static void offers_and_entries(void) {
   rnt_wire_u64(&frame, 2);
   rnt_wire_number(&frame, 9);
   CHECK(decoded(&frame, start, &message) == RNT_STATUS_OK);
-  CHECK(message.items[0].type == RNT_ITEM_HANDLE &&
-        message.items[0].as.handle == 9);
+  CHECK(message.count == 1 && message.items[0].type == RNT_ITEM_HANDLE_ID &&
+        message.items[0].as.handle_id == 9);
   rnt_kernel_message_free(&message);
   rnt_buffer_free(&frame);
 
@@ -151,7 +151,7 @@ static void relation_round_trip(void) {
 static void requests_fit_their_operation(void) {
   rnt_buffer frame = {0};
   rnt_message message;
-  size_t start = request(&frame, RNT_PROTOCOL_DIRECTORY, RNT_DIRECTORY_FIND);
+  size_t start = request(&frame, RNT_PROTOCOL_DIRECTORY, RNT_METHOD_FIND);
 
   rnt_wire_string(&frame, "a");
   CHECK(decoded(&frame, start, &message) == RNT_STATUS_OK);
@@ -160,7 +160,7 @@ static void requests_fit_their_operation(void) {
   rnt_kernel_message_free(&message);
   rnt_buffer_free(&frame);
 
-  start = request(&frame, RNT_PROTOCOL_DIRECTORY, RNT_DIRECTORY_FIND);
+  start = request(&frame, RNT_PROTOCOL_DIRECTORY, RNT_METHOD_FIND);
   rnt_wire_number(&frame, 1);
   CHECK(decoded(&frame, start, &message) == RNT_STATUS_INVALID);
   rnt_buffer_free(&frame);
@@ -200,7 +200,7 @@ static void counts_past_the_frame(void) {
   CHECK(decoded(&frame, start, &message) == RNT_STATUS_INVALID);
   rnt_buffer_free(&frame);
 
-  start = request(&frame, RNT_PROTOCOL_RELATION, RNT_RELATION_CONTAINS);
+  start = request(&frame, RNT_PROTOCOL_RELATION, RNT_METHOD_CONTAINS);
   rnt_wire_u8(&frame, 't');
   rnt_wire_string(&frame, "r");
   rnt_wire_list(&frame, 4000000);
@@ -208,20 +208,20 @@ static void counts_past_the_frame(void) {
   rnt_buffer_free(&frame);
 }
 
-/* Lists hold no lists, and a frame holds at most RNT_ITEMS_MAX items. */
-static void nesting_and_too_many_items(void) {
+static void nesting_and_extra_arguments(void) {
   rnt_buffer frame = {0};
   rnt_message message;
   size_t start = request(&frame, 99, 1);
 
-  rnt_wire_list(&frame, 1);
+  for (unsigned i = 0; i < RNT_LIST_DEPTH_MAX; i++)
+    rnt_wire_list(&frame, 1);
   rnt_wire_list(&frame, 0);
   CHECK(decoded(&frame, start, &message) == RNT_STATUS_INVALID);
   rnt_buffer_free(&frame);
 
-  start = request(&frame, 99, 1);
-  for (int i = 0; i <= RNT_ITEMS_MAX; i++)
-    rnt_wire_nothing(&frame);
+  start = request(&frame, RNT_PROTOCOL_DIRECTORY, RNT_METHOD_FIND);
+  rnt_wire_string(&frame, "a");
+  rnt_wire_string(&frame, "extra");
   CHECK(decoded(&frame, start, &message) == RNT_STATUS_INVALID);
   rnt_buffer_free(&frame);
 }
@@ -255,7 +255,7 @@ int main(void) {
   RUN(requests_fit_their_operation);
   RUN(nul_inside_a_string);
   RUN(counts_past_the_frame);
-  RUN(nesting_and_too_many_items);
+  RUN(nesting_and_extra_arguments);
   RUN(cut_short_trailing_and_unknown);
   return RESULT;
 }

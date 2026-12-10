@@ -126,8 +126,7 @@ static void malformed_items_fail_the_buffer(void) {
   rnt_tuple fieldless = {"t", NULL, 1};
   rnt_value unknown = {0};
   rnt_item typeless = {0};
-  rnt_item inner = {RNT_ITEM_LIST, {.list = {NULL, 0}}};
-  rnt_item nested = {RNT_ITEM_LIST, {.list = {&inner, 1}}};
+  rnt_item nested[RNT_LIST_DEPTH_MAX + 1] = {{RNT_ITEM_LIST, {.list = {NULL, 0}}}};
   rnt_item pointless = {RNT_ITEM_LIST, {.list = {NULL, 2}}};
   rnt_buffer buffer = {0};
 
@@ -140,7 +139,9 @@ static void malformed_items_fail_the_buffer(void) {
   rnt_wire_item(&buffer, &typeless);
   CHECK(buffer.failure == RNT_STATUS_INVALID);
   rnt_buffer_free(&buffer);
-  rnt_wire_item(&buffer, &nested);
+  for (size_t i = 1; i <= RNT_LIST_DEPTH_MAX; i++)
+    nested[i] = (rnt_item){RNT_ITEM_LIST, {.list = {&nested[i - 1], 1}}};
+  rnt_wire_item(&buffer, &nested[RNT_LIST_DEPTH_MAX]);
   CHECK(buffer.failure == RNT_STATUS_INVALID);
   rnt_buffer_free(&buffer);
   rnt_wire_item(&buffer, &pointless);
@@ -156,7 +157,7 @@ static void items_read_back(void) {
   rnt_item written[] = {{RNT_ITEM_MULTIGROUP, {.multigroup = {&tuple, 1}}},
                         {RNT_ITEM_FIELD, {.field = field}},
                         {RNT_ITEM_LIST, {.list = {listed, 1}}},
-                        {RNT_ITEM_NOTHING}};
+                        {.type = RNT_ITEM_NOTHING}};
   rnt_buffer buffer = {0};
   rnt_arena arena = rnt_arena_for(1024);
   const rnt_item *read;
@@ -168,31 +169,45 @@ static void items_read_back(void) {
   reader = reading(&buffer);
   count = rnt_read_items(&reader, &arena, &read);
   CHECK(count == 4 && rnt_read_done(&reader));
-  CHECK(rnt_items_fit("efTo", read, count));
-  CHECK(read[0].as.multigroup.tuples[0].fields[0].value.as.integer == 4);
-  CHECK(strcmp(read[2].as.list.items[0].as.tuple.type, "r") == 0);
+  if (count == 4) {
+    CHECK(rnt_items_fit(FORMS(FORM_OBJECT, FORM_FIELD, FORM_TUPLES,
+                              FORM_OPTIONAL_HANDLE), read, count));
+    CHECK(read[0].as.multigroup.tuples[0].fields[0].value.as.integer == 4);
+    CHECK(strcmp(read[2].as.list.items[0].as.tuple.type, "r") == 0);
+  }
   rnt_arena_free(&arena);
   rnt_buffer_free(&buffer);
 }
 
 static void schemas_and_operations(void) {
-  rnt_item handle = {RNT_ITEM_HANDLE, {.handle = 1}};
-  rnt_item nothing = {RNT_ITEM_NOTHING};
+  rnt_item handle = {RNT_ITEM_HANDLE_ID, {.handle_id = 1}};
+  rnt_item nothing = {.type = RNT_ITEM_NOTHING};
   rnt_item strings[] = {{RNT_ITEM_STRING, {.string = "a"}}, handle};
   rnt_item list = {RNT_ITEM_LIST, {.list = {strings, 1}}};
   rnt_item mixed = {RNT_ITEM_LIST, {.list = {strings, 2}}};
-  const rnt_operation *fetch =
-      rnt_operation_of(RNT_PROTOCOL_CURSOR, RNT_CURSOR_FETCH);
+  const rnt_signature *fetch =
+      rnt_signature_of(RNT_PROTOCOL_CURSOR, RNT_METHOD_FETCH);
 
-  CHECK(rnt_items_fit("", NULL, 0));
-  CHECK(rnt_items_fit("h", &handle, 1) && rnt_items_fit("o", &handle, 1));
-  CHECK(rnt_items_fit("o", &nothing, 1) && rnt_items_fit("e", &nothing, 1));
-  CHECK(!rnt_items_fit("h", &nothing, 1));
-  CHECK(rnt_items_fit("S", &list, 1) && !rnt_items_fit("S", &mixed, 1));
-  CHECK(!rnt_items_fit("hh", &handle, 1) && !rnt_items_fit("", &handle, 1));
-  CHECK(fetch && strcmp(fetch->arguments, "i") == 0);
-  CHECK(strcmp(fetch->results, "bT") == 0);
-  CHECK(rnt_operation_of(99, 1) == NULL);
+  CHECK(rnt_items_fit(rnt_no_items, NULL, 0));
+  CHECK(rnt_items_fit(FORMS(FORM_HANDLE), &handle, 1));
+  CHECK(rnt_items_fit(FORMS(FORM_OPTIONAL_HANDLE), &handle, 1));
+  CHECK(rnt_items_fit(FORMS(FORM_OPTIONAL_HANDLE), &nothing, 1));
+  CHECK(rnt_items_fit(FORMS(FORM_BINDING), &nothing, 1));
+  CHECK(!rnt_items_fit(FORMS(FORM_HANDLE), &nothing, 1));
+  CHECK(rnt_items_fit(FORMS(FORM_STRINGS), &list, 1));
+  CHECK(!rnt_items_fit(FORMS(FORM_STRINGS), &mixed, 1));
+  CHECK(!rnt_items_fit(FORMS(FORM_HANDLE, FORM_HANDLE), &handle, 1));
+  CHECK(!rnt_items_fit(rnt_no_items, &handle, 1));
+  CHECK(fetch != NULL);
+  if (fetch) {
+    const rnt_item limit = {RNT_ITEM_INTEGER, {.integer = 1}};
+    const rnt_item results[] = {{RNT_ITEM_BOOL, {.truth = true}},
+                                {RNT_ITEM_LIST, {.list = {NULL, 0}}}};
+    CHECK(rnt_items_fit(fetch->arguments, &limit, 1));
+    CHECK(rnt_items_fit(fetch->results, results, 2));
+    CHECK(!rnt_items_fit(fetch->arguments, &nothing, 1));
+  }
+  CHECK(rnt_signature_of(99, RNT_METHOD_LIST) == NULL);
 }
 
 static void frames_carry_their_length(void) {
