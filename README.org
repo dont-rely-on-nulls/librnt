@@ -38,6 +38,10 @@ On Windows, =nmake /f NMakefile= should be used to build with MSVC
 and =nmake /f NMakefile test= for the tests. It builds =build\rnt.dll=
 along with its import library =build\rnt.lib=.
 
+On x86-64 Linux, run =nix build --no-link -L .#checks.x86_64-linux.integration=
+to run the channel and session tests in a NixOS VM against the installed
+shared library. KVM is optional.
+
 * License
 
 The files specifically have their own license attached at the

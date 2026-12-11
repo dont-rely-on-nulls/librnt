@@ -44,6 +44,11 @@
 
       checks = forAllSystems (system: {
         librnt = self.packages.${system}.default;
+      } // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
+        integration = import ./tests/integration.nix {
+          pkgs = nixpkgs.legacyPackages.${system};
+          librnt = self.packages.${system}.default;
+        };
       });
 
       devShells = forAllSystems (system:

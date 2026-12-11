@@ -31,7 +31,13 @@ jobs:
         with:
           primary-key: nix-${{ matrix.runner }}-${{ runner.arch }}-${{ hashFiles('flake.lock', '**/*.nix') }}
           restore-prefixes-first-match: nix-${{ matrix.runner }}-${{ runner.arch }}-
-      - run: nix flake check --no-update-lock-file --print-build-logs
+      - name: Check flake outputs
+        run: nix flake check --no-build --no-update-lock-file
+      - name: Build and run unit tests
+        run: nix build --no-link --no-update-lock-file --print-build-logs .#default
+      - name: Run NixOS integration tests
+        if: github.event.action == 'closed' && github.ref == 'refs/heads/master' && matrix.runner == 'ubuntu-24.04'
+        run: nix build --no-link --no-update-lock-file --print-build-logs .#checks.x86_64-linux.integration
 
   windows:
     name: Windows (x64)
