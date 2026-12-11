@@ -31,6 +31,8 @@
               "CC=${pkgs.gccStdenv.cc}/bin/${pkgs.gccStdenv.cc.targetPrefix}cc"
               "PREFIX=$(out)"
             ];
+            doCheck = true;
+            checkTarget = "test";
 
             meta = {
               description = "librnt C library";
@@ -39,6 +41,10 @@
             };
           };
         });
+
+      checks = forAllSystems (system: {
+        librnt = self.packages.${system}.default;
+      });
 
       devShells = forAllSystems (system:
         let
