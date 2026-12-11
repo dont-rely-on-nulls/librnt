@@ -47,13 +47,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Locate Visual Studio
+      - name: Locate the Visual Studio x64 environment script
         shell: pwsh
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (!$vs) { throw 'Visual Studio C++ build tools are missing' }
-          "VCVARS=$vs\VC\Auxiliary\Build\vcvars64.bat" >> $env:GITHUB_ENV
+          $vcvars = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Auxiliary\Build\vcvars64.bat'
+          if ($LASTEXITCODE -ne 0 -or !$vcvars) { throw 'Visual Studio C++ build tools are missing' }
+          "VCVARS=$vcvars" >> $env:GITHUB_ENV
 
       - name: Build and test
         shell: cmd

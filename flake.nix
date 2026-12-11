@@ -60,10 +60,11 @@
             paths = [ pkgs.clang-tools ];
             nativeBuildInputs = [ pkgs.makeWrapper ];
             postBuild = ''
-              rm $out/bin/clangd
-              makeWrapper ${pkgs.clang-tools}/bin/clangd $out/bin/clangd \
-                --prefix PATH : ${gcc}/bin \
-                --add-flags "--query-driver=${gcc}/bin/${gcc.targetPrefix}gcc"
+              # The upstream wrapper uses its own basename to find clangd-unwrapped.
+              rm -- "$out/bin/clangd"
+              makeWrapper "${pkgs.clang-tools}/bin/clangd" "$out/bin/clangd" \
+                --prefix PATH : "${gcc}/bin" \
+                --add-flag "--query-driver=${gcc}/bin/${gcc.targetPrefix}gcc"
             '';
           };
         in
