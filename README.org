@@ -20,23 +20,14 @@ and work with relations and tuples. Each operation goes through a
 common protocol interface, with request and reply types defined for
 the protocol being used.
 
-* Structure
-
-- src/internal.c ::
-- src/lifecycle.c ::
-- src/channel.c ::
-- src/wire.c ::
-- src/protocol.c :: 
-
 * How to build
 
-Run =make= to build it and =make test= to build and run the tests. A
-C17 compiler and GNU Make are required. Use =CC=clang= to select
-Clang instead of GCC ([[https://gcc.gnu.org/legacy-ml/gcc/2014-01/msg00247.html][not recommended]]).
+Run =make= to compile =src/main.c= into =build/main= with Clang and
+GNU Make. =nix build= builds it too, and =nix develop= provides Clang
+and clangd.
 
-On Windows, =nmake /f NMakefile= should be used to build with MSVC
-and =nmake /f NMakefile test= for the tests. It builds =build\rnt.dll=
-along with its import library =build\rnt.lib=.
+On Windows, run =nmake /f NMakefile= from a Developer Command Prompt
+to build =build\main.exe= with MSVC.
 
 * License
 
