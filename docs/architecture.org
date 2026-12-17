@@ -1,0 +1,130 @@
+
+* Introduction
+We ought to allow multiple languages to provide subsystems for RNT,
+while achieving the absolute lowest IPC overhead between processes in
+OCaml and C. RNT will spawn a subsystem as a standalone binary through
+its own daemon/service management, and communicate through it via
+shared memory mapped directly to an OCaml Bigarray with lock-free ring
+buffers.
+
+* Strategy
+Two processes talk over a /channel/: one block of shared memory that
+both map, holding two rings, one per direction. A process writes a
+message into its outgoing ring and the other reads it in place. The
+bytes are written once and read once; the operating system does not
+move them.
+
+** Channels are capabilities
+RNT creates every channel and gives one end to each side, as it gives
+out handles. A channel has no name in the operating system, so no
+other process can find or open it: holding an end is the only way in.
+A subsystem receives its first channel, to the kernel, when RNT starts
+it; later channels arrive over that one.
+
+Subsystems call each other: Windows may call POSIX, and POSIX may call
+OS/2. If those calls went through the kernel, every message would make
+two trips instead of one and be copied in between. Instead, RNT checks
+once that a subsystem may call another, then gives the pair a channel
+of their own. Handles are the exception: a handle means something only
+to the process holding it, so giving one to another subsystem goes
+through the kernel, which translates it. When the data already lives
+in the kernel, passing its handle is cheaper than passing the data.
+
+** Rings
+A ring is an array of bytes with two counters: /head/, how far the
+writer has written, and /tail/, how far the reader has read. Each
+counter has a single writer, so no locks are needed.
+
+- The counters only grow. A position in the array is the counter
+  modulo the array size, which is a power of two.
+- A message is its length followed by its bytes, with fixed-width
+  little-endian fields and offsets instead of pointers. A message that
+  would run past the end of the array starts again at the beginning,
+  after a marker saying so. The protocol above splits messages larger
+  than the ring.
+- The writer stores head with /release/ ordering after writing a
+  message, and the reader loads it with /acquire/ ordering before
+  reading. A reader that sees the new head is then guaranteed to see
+  the whole message. Tail works the same way in the other direction,
+  to give space back.
+- Head and tail sit in separate 128-byte blocks. Processors share
+  memory in blocks called /cache lines/, and two processors writing to
+  one line keep taking it from each other. Lines are 64 bytes on x86
+  and 128 on Apple processors.
+
+OCaml reads and writes messages through the Bigarray, which compiles
+to plain loads and stores. OCaml has no atomic operations on Bigarray
+memory, so loading and storing the counters are tiny C functions
+declared =[@@noalloc]=; nothing else calls into C.
+
+** Waking up
+A reader with nothing to read either spins, checking the ring in a
+loop, or sleeps. Spinning sees a message within a fraction of a
+microsecond but occupies a processor. Sleeping costs a system call and
+a trip through the scheduler, several microseconds, as much as a
+socket. Shared memory is only faster while the reader is awake, so
+wakeups must be rare:
+
+1. A reader that finds its ring empty spins briefly, then sets a
+   /waiting/ flag in the shared block, checks the ring once more, and
+   only then sleeps on the channel's /doorbell/.
+2. A writer publishes a message, then checks the flag. Only if it is
+   set does the writer clear it and ring the doorbell.
+3. Each side puts a full memory fence between its store and the load
+   that follows. Without it, each could miss the other's write, and
+   the reader would sleep with a message waiting.
+
+A busy channel makes no system calls, and a burst of messages costs at
+most one wakeup. Senders should batch for the same reason.
+
+** Trust and failure
+Anyone may plug in a subsystem, so each side treats the shared block
+as untrusted input: counters are checked against each other and
+against the ring size, every length is checked before use, and a
+malformed message closes the channel. When a process dies, the wait
+that watches the doorbell also wakes its peer, and RNT reclaims the
+channel.
+
+* Unix
+Shared memory is a file descriptor with no name: =memfd_create= on
+Linux; elsewhere, =shm_open= with a random name, removed with
+=shm_unlink= as soon as it is open. =ftruncate= sets its size. OCaml
+creates it in a small C stub and maps it into a Bigarray with
+=Unix.map_file=; C maps it with =mmap=.
+
+The doorbell is a Unix socket pair. Writing a byte wakes the other
+end, which waits with =poll=, =epoll=, =kqueue= or an OCaml event loop
+(Lwt, Eio, =Unix.select=). When a process dies its end closes and the
+peer reads end-of-file, so one wait catches both.
+
+A channel is thus two descriptors. At spawn, the subsystem inherits
+those of its kernel channel and finds their numbers on its command
+line. Later channels arrive over the kernel channel's socket with
+=SCM_RIGHTS=, which passes descriptors between processes.
+
+* Windows
+Shared memory is an unnamed section: =CreateFileMappingW= with
+=INVALID_HANDLE_VALUE= keeps it in memory rather than in a file, and
+=MapViewOfFile= maps it. =Unix.map_file= needs a file on disk, so
+OCaml maps it in a C stub and wraps the pointer with
+=caml_ba_alloc_dims= and =CAML_BA_EXTERNAL=, which keeps the garbage
+collector from freeing it; the stub unmaps it when the channel closes.
+
+The doorbell is two unnamed auto-reset events, one per direction:
+=SetEvent= rings one, and the waiting thread wakes and resets it in a
+single step. The reader waits with =WaitForMultipleObjects= on its
+event and on the peer's process handle, which is signalled when the
+peer exits. =Unix.select= on Windows only accepts sockets, so OCaml
+waits in a C stub that calls =caml_enter_blocking_section= first,
+letting other OCaml threads run meanwhile.
+
+A channel is thus four handles: the section, the two events and the
+peer's process. At spawn, the subsystem inherits those of its kernel
+channel, restricted to exactly those by
+=PROC_THREAD_ATTRIBUTE_HANDLE_LIST=, and finds their values on its
+command line. For later channels, RNT copies the handles into the
+subsystem with =DuplicateHandle= and sends their values over the
+kernel channel.
+
+MSVC supports =<stdatomic.h>= from Visual Studio 2022 17.5, with
+=/experimental:c11atomics=.
